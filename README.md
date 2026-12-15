@@ -66,10 +66,13 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-oauth2-server/blob/ma
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 0 PHP fixtures (counted by `kit readme`)
+21 tests · 0 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-rust-oauth2-server`](https://github.com/bowerbird-si/laravel-rust-oauth2-server): the Rust version of this package.
 <!-- /kit:related -->
 
 ## Contributing
