@@ -1,0 +1,110 @@
+# Cookbook
+
+Complete, tested recipes for Authorization Code + PKCE, machine-to-machine APIs, refresh token rotation, device authorization, and custom token responses.
+
+## Recipe 1: Authorization Code + PKCE S256 in Laravel for Go
+
+**Goal:** Authorize a public SPA or mobile client with PKCE S256 and protect an API route with scopes.
+
+**Setup:** Register `laraveloauth2.New` with `EnableAuthCode = true` and `EnableRefreshToken = true`, and mount `/oauth/authorize`, `/oauth/token`, and your protected API route.
+
+```go
+r.Get("/oauth/authorize", func(req *web.Request) *web.Response {
+	srv := laraveloauth2.AuthorizationServerFrom(req)
+	authReq, err := srv.ValidateAuthorizationRequest(req.Request)
+	if err != nil {
+		return laraveloauth2.WriteServerError(err)
+	}
+	// In production, authenticate the user session and render a CSRF-protected consent page.
+	authReq.User = oauth2.UserEntity{ID: "user-99"}
+	authReq.AuthorizationApproved = true
+	return laraveloauth2.CompleteAuthorization(req, authReq)
+})
+
+r.Post("/oauth/token", laraveloauth2.TokenHandler)
+
+r.Get("/api/profile", func(req *web.Request) *web.Response {
+	tok, _ := laraveloauth2.TokenFrom(req)
+	return web.JSON(map[string]any{
+		"user":   tok.UserID,
+		"client": tok.ClientID,
+		"scopes": tok.Scopes,
+	})
+}).Middleware(
+	laraveloauth2.ResourceServer{},
+	laraveloauth2.RequireScopes{Scopes: []string{"read"}},
+)
+```
+
+**How it works and pitfalls:** `ValidateAuthorizationRequest` checks `client_id`, `redirect_uri`, `scope`, and PKCE `S256` before your consent handler runs. If the user denies access (`AuthorizationApproved = false`), `CompleteAuthorization` redirects back with `error=access_denied` and preserves `state`. Never redirect errors before `ValidateAuthorizationRequest` succeeds.
+
+## Recipe 2: Refresh token rotation with scope narrowing
+
+**Goal:** Issue short-lived access tokens and rotate refresh tokens while allowing clients to request a smaller scope set on refresh.
+
+```go
+rtGrant, _ := oauth2.NewRefreshTokenGrant(store)
+_ = rtGrant.SetRefreshTokenTTL(14 * 24 * time.Hour)
+_ = authServer.EnableGrantType(rtGrant, 15*time.Minute)
+
+// Client sends grant_type=refresh_token&refresh_token=...&scope=read
+// Both the previous access token and refresh token are revoked atomically.
+```
+
+**How it works and pitfalls:** Requesting a scope not present in the original refresh token returns `ErrInvalidScope` (HTTP 400). Replaying a revoked refresh token fails with `ErrInvalidRefreshToken` and also revokes the access token linked to that refresh token.
+
+## Recipe 3: RFC 8628 Device Authorization for CLIs
+
+**Goal:** Let a CLI obtain tokens without an embedded browser while enforcing polling rate limits.
+
+```go
+dcGrant, _ := oauth2.NewDeviceCodeGrant(
+	store,
+	store,
+	10*time.Minute,
+	"https://auth.example.test/device",
+	oauth2.WithDeviceRetryInterval(5),
+	oauth2.WithIntervalVisibility(true),
+	oauth2.WithIncludeVerificationURIComplete(true),
+)
+_ = authServer.EnableGrantType(dcGrant, time.Hour)
+
+// 1. CLI POSTs /oauth/device with client_id and scope -> receives device_code + user_code.
+// 2. User signs in at verification_uri and approves:
+_ = authServer.CompleteDeviceAuthorizationRequest(ctx, deviceCode, "user-42", true)
+// 3. CLI polls /oauth/token with grant_type=urn:ietf:params:oauth:grant-type:device_code.
+```
+
+**How it works and pitfalls:** Polling faster than `interval` returns `ErrSlowDown` and increases the required polling interval by 5 seconds per RFC 8628 Section 3.5. Denied codes are revoked immediately and return `ErrAccessDenied`.
+
+## Recipe 4: Custom token response fields and audit events
+
+**Goal:** Attach custom non-standard fields to token responses and record authentication failures and token issuance events.
+
+```go
+rt := oauth2.NewBearerTokenResponse()
+rt.ExtraParams = func(token oauth2.AccessToken) map[string]any {
+	return map[string]any{
+		"scope": strings.Join(scopeIDs(token.Scopes()), " "),
+	}
+}
+
+emitter := oauth2.NewEventEmitter()
+emitter.AddListener(oauth2.EventClientAuthenticationFailed, func(ev oauth2.Event) {
+	slog.Warn("oauth2 client auth failed", "path", ev.Request().URL.Path)
+}, oauth2.ListenerPriorityHigh)
+
+emitter.AddListener(oauth2.EventAccessTokenIssued, func(ev oauth2.Event) {
+	if tokEv, ok := ev.(*oauth2.RequestAccessTokenEvent); ok {
+		slog.Info("oauth2 access token issued", "jti", tokEv.AccessToken().Identifier())
+	}
+})
+
+authServer, err := oauth2.NewAuthorizationServer(
+	store, store, store, privKey, encKey,
+	oauth2.WithResponseType(rt),
+	oauth2.WithEmitter(emitter),
+)
+```
+
+**How it works and pitfalls:** Standard OAuth fields (`token_type`, `expires_in`, `access_token`, `refresh_token`) always take precedence over `ExtraParams`, so custom hooks cannot accidentally corrupt the token response contract. Never log raw tokens, keys, or client secrets in listeners.

@@ -23,9 +23,17 @@ listed = false                  # true once the package's listing on oss.bowerbi
 scorecard_badge = false         # true once an OpenSSF Scorecard report is published
 # twin = "goblade"       # optional, for Rust and Go packages with different names
 
-# [[readme.related]]
-# package = "oxblade-icons"
-# why = "Icon components for oxblade templates"
+[[readme.related]]
+package = "laravel-go-jwt-auth"
+why = "JWT authentication guard, claims, blacklist, and token parsers for Laravel"
+
+[[readme.related]]
+package = "laravel-go-oidc"
+why = "OpenID Connect client authentication for Laravel for Go"
+
+[[readme.related]]
+package = "laravel-go-mcp-oauth"
+why = "OAuth 2.1 protocol primitives and discovery metadata for MCP servers"
 
 [ci]
 services = []                   # postgres, redis, mysql: started by `kit ci` in CI
