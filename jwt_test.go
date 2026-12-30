@@ -1,10 +1,12 @@
 package oauth2server_test
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -46,7 +48,7 @@ func TestJWTSignAndVerifyRSAAndECDSA(t *testing.T) {
 	}
 
 	// Expired token rejected; accepted within leeway.
-	if _, err := oauth2.VerifyAccessToken(raw, pubRSA, oauth2.WithVerifyClock(func() time.Time { return now.Add(time.Hour + time.Second) })); err == nil {
+	if _, err := oauth2.VerifyAccessToken(raw, pubRSA, oauth2.WithVerifyClock(func() time.Time { return now.Add(time.Hour) })); err == nil {
 		t.Fatal("expected expired token to be rejected")
 	}
 	if _, err := oauth2.VerifyAccessToken(raw, pubRSA, oauth2.WithVerifyClock(func() time.Time { return now.Add(time.Hour + time.Second) }), oauth2.WithVerifyLeeway(5*time.Second)); err != nil {
@@ -107,5 +109,34 @@ func TestJWTRejectsAlgNoneAndAlgConfusionAndCrit(t *testing.T) {
 	hDup := base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"JWT","alg":"RS256","alg":"RS256"}`))
 	if _, err := oauth2.VerifyAccessToken(hDup+"."+pB64+".AAAA", pubRSA); err == nil {
 		t.Fatal("expected duplicate JSON header key to be rejected")
+	}
+}
+
+func TestExpirationPolicy(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := oauth2.CryptKeyFromPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := priv.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	input := encode([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + encode([]byte(`{"jti":"test","aud":"app","sub":"user"}`))
+	digest := sha256.Sum256([]byte(input))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := input + "." + encode(sig)
+	if _, err := oauth2.VerifyAccessToken(raw, pub); err == nil {
+		t.Fatal("expected exp requirement")
+	}
+	if _, err := oauth2.VerifyAccessToken(raw, pub, oauth2.WithVerifyRequireExpiration(false)); err != nil {
+		t.Fatal(err)
 	}
 }

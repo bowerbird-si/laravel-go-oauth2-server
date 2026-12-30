@@ -172,6 +172,10 @@ func TestAuthCodeGrantPKCES256AndReplayRevocation(t *testing.T) {
 
 	// Access token validates on ResourceServer before replay.
 	apiReq := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+	apiReq.Header.Set("Authorization", tokenResp.AccessToken)
+	if _, _, err := resServer.ValidateAuthenticatedRequest(apiReq); err == nil {
+		t.Fatal("expected Bearer scheme requirement")
+	}
 	apiReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
 	_, authed, err := resServer.ValidateAuthenticatedRequest(apiReq)
 	if err != nil {
@@ -340,6 +344,7 @@ func TestClientCredentialsAndRefreshTokenRotation(t *testing.T) {
 	if err := authServer.RespondToAccessTokenRequest(postForm("/oauth/token", url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {pwBody.RefreshToken},
+		"scope":         {"not-granted"},
 	}, "conf-client", "top-secret-value"), httptest.NewRecorder()); !errors.Is(err, oauth2.ErrInvalidRefreshToken) {
 		t.Fatalf("expected ErrInvalidRefreshToken on rotated refresh token replay, got %v", err)
 	}

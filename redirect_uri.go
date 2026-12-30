@@ -88,37 +88,27 @@ func isLoopbackRedirectURI(raw string) bool {
 	if !strings.HasPrefix(raw, "http://") {
 		return false
 	}
-	host := u.Hostname()
-	if host != "127.0.0.1" && host != "::1" {
-		return false
-	}
-	// Verify literal host syntax (prevent alternate encodings or IPv6 brackets confusion).
-	if host == "::1" && !strings.HasPrefix(u.Host, "[::1]") {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		if !isValidNumericPort(port) {
-			return false
-		}
-	}
-	return true
+	_, ok := normalizeLoopbackWithoutPort(raw)
+	return ok
 }
 
 func normalizeLoopbackWithoutPort(raw string) (string, bool) {
-	if !isLoopbackRedirectURI(raw) {
+	rest, ok := strings.CutPrefix(raw, "http://")
+	if !ok {
 		return "", false
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", false
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
 	}
-	host := u.Hostname()
-	if host == "::1" {
-		u.Host = "[::1]"
-	} else {
-		u.Host = host
+	authority, suffix := rest[:end], rest[end:]
+	for _, host := range []string{"127.0.0.1", "[::1]"} {
+		port, hasPort := strings.CutPrefix(authority, host+":")
+		if authority == host || (hasPort && isValidNumericPort(port)) {
+			return "http://" + host + suffix, true
+		}
 	}
-	return u.String(), true
+	return "", false
 }
 
 func isValidNumericPort(port string) bool {

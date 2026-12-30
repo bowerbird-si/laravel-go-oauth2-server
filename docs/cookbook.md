@@ -1,5 +1,16 @@
 # Cookbook
 
+## Run the Laravel 0.7 example
+
+The [complete application test](../laraveloauth2/adapter_test.go) registers the provider, issues a token and calls a protected route in memory. It uses synthetic clients and generated test keys. Run it from the repository root.
+
+```sh
+go test ./laraveloauth2 -run TestLaravelAdapterEndToEnd
+```
+
+Use a shared store across workers. Claim the code or rotating refresh token in a single conditional write before issuing tokens. For example, update a row only where its identifier matches and its consumption timestamp is null. Check the affected row count. Return `alreadyConsumed=false` for exactly one updated row from `ConsumeAuthCode`, `ConsumeDeviceCode` and `ConsumeRefreshToken`. Propagate storage errors. Revoking the old access token is a separate operation.
+
+
 Complete, tested recipes for Authorization Code + PKCE, machine-to-machine APIs, refresh token rotation, device authorization, and custom token responses.
 
 ## Recipe 1: Authorization Code + PKCE S256 in Laravel for Go
@@ -48,7 +59,7 @@ _ = rtGrant.SetRefreshTokenTTL(14 * 24 * time.Hour)
 _ = authServer.EnableGrantType(rtGrant, 15*time.Minute)
 
 // Client sends grant_type=refresh_token&refresh_token=...&scope=read
-// Both the previous access token and refresh token are revoked atomically.
+// Rotation claims the refresh token before revoking the access token.
 ```
 
 **How it works and pitfalls:** Requesting a scope not present in the original refresh token returns `ErrInvalidScope` (HTTP 400). Replaying a revoked refresh token fails with `ErrInvalidRefreshToken` and also revokes the access token linked to that refresh token.

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -17,7 +15,6 @@ import (
 // PHP equivalent: League\OAuth2\Server\Grant\RefreshTokenGrant.
 type RefreshTokenGrant struct {
 	baseGrant
-	rotateMu sync.Mutex
 }
 
 // NewRefreshTokenGrant creates a RefreshTokenGrant.
@@ -60,6 +57,18 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 		return nil, err
 	}
 
+	revoked, err := g.refreshTokens.IsRefreshTokenRevoked(ctx, oldData.RefreshTokenID)
+	if err != nil {
+		return nil, ServerFailure("Failed to check refresh token status", err)
+	}
+	if revoked {
+		// Defense-in-depth: revoke associated access token on refresh token replay.
+		if oldData.AccessTokenID != "" {
+			_ = g.deps.accessTokens.RevokeAccessToken(ctx, oldData.AccessTokenID)
+		}
+		return nil, InvalidRefreshToken("Token has been revoked", nil)
+	}
+
 	// Validate requested scopes (defaulting to the refresh token's original scopes)
 	// and strictly enforce no scope escalation.
 	scopeStr, _, err := getRequestParam(r, "scope", strings.Join(oldData.Scopes, " "))
@@ -70,8 +79,12 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 	if err != nil {
 		return nil, err
 	}
+	original := make(map[string]bool, len(oldData.Scopes))
+	for _, id := range oldData.Scopes {
+		original[id] = true
+	}
 	for _, s := range scopes {
-		if !slices.Contains(oldData.Scopes, s.Identifier()) {
+		if !original[s.Identifier()] {
 			return nil, InvalidScope(s.Identifier(), "")
 		}
 	}
@@ -83,35 +96,20 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 		return nil, ServerFailure("Failed to finalize scopes", err)
 	}
 
-	// Atomically verify not revoked and revoke old tokens to prevent concurrent refresh races.
-	g.rotateMu.Lock()
-	revoked, err := g.refreshTokens.IsRefreshTokenRevoked(ctx, oldData.RefreshTokenID)
-	if err != nil {
-		g.rotateMu.Unlock()
-		return nil, ServerFailure("Failed to check refresh token status", err)
-	}
-	if revoked {
-		g.rotateMu.Unlock()
-		// Defense-in-depth: revoke associated access token on refresh token replay.
-		if oldData.AccessTokenID != "" {
-			_ = g.deps.accessTokens.RevokeAccessToken(ctx, oldData.AccessTokenID)
+	if g.deps.revokeRefreshTokens {
+		used, err := g.refreshTokens.ConsumeRefreshToken(ctx, oldData.RefreshTokenID)
+		if err != nil {
+			return nil, ServerFailure("Failed to revoke old refresh token", err)
 		}
-		return nil, InvalidRefreshToken("Token has been revoked", nil)
+		if used {
+			return nil, InvalidRefreshToken("Token has been revoked", nil)
+		}
 	}
 	if oldData.AccessTokenID != "" {
 		if err := g.deps.accessTokens.RevokeAccessToken(ctx, oldData.AccessTokenID); err != nil {
-			g.rotateMu.Unlock()
 			return nil, ServerFailure("Failed to revoke old access token", err)
 		}
 	}
-	if g.deps.revokeRefreshTokens {
-		if err := g.refreshTokens.RevokeRefreshToken(ctx, oldData.RefreshTokenID); err != nil {
-			g.rotateMu.Unlock()
-			return nil, ServerFailure("Failed to revoke old refresh token", err)
-		}
-	}
-	g.rotateMu.Unlock()
-
 	accessToken, err := g.issueAccessToken(ctx, accessTokenTTL, client, userID, finalScopes)
 	if err != nil {
 		return nil, err

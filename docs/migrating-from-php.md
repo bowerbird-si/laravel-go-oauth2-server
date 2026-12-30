@@ -69,3 +69,15 @@ err = server.EnableGrantType(grant, time.Hour)
 - **Cryptographic hardening:** RSA keys below 2048 bits are rejected; JWT headers with `crit` or duplicate JSON keys are rejected; encrypted ciphertexts and JWTs enforce byte-size limits before decoding or PBKDF2 derivation.
 - **No open redirects:** `ServerError.WriteHTTPResponse` and `RedirectResponse` refuse CR/LF, relative paths, and unsafe schemes (`javascript:`, `data:`, `vbscript:`, `blob:`, `file:`).
 - **Key permissions:** `NewCryptKey` invokes an optional `WithPermissionWarningHandler` callback (or fails when `WithStrictKeyPermissions(true)` is set) rather than calling PHP's `trigger_error`.
+
+## Request and token boundaries
+
+- Loopback redirects may vary only in the numeric port. Register a literal HTTP loopback address and preserve the path and query bytes.
+- Device polling adds five seconds to the interval on each early poll, up to 300 seconds. A denied code is revoked.
+- Authorization codes, approved device codes and rotating refresh tokens require an atomic claim in the repository.
+
+A JWT expires at `exp` plus any configured leeway. Authorization codes, device codes and refresh tokens remain valid through their expiry second, matching the PHP grant checks. Use the same clock for issuance and validation.
+
+Like league/oauth2-server 9.5.0, this package validates bearer tokens locally and checks revocation in the repository. It does not expose an RFC 7662 introspection endpoint.
+
+The resource server requires the `Bearer` scheme and an `exp` claim by default. PHP also accepts a bare signed JWT and allows a missing `exp`. For legacy tokens without `exp`, use `WithResourceRequireExpiration(false)`.

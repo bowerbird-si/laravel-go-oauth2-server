@@ -274,7 +274,8 @@ func VerifyAccessToken(raw string, publicKey *CryptKey, opts ...JWTVerifyOption)
 		return nil, fmt.Errorf("%w: public key is required to verify access token", ErrInvalidKey)
 	}
 	cfg := jwtVerifyConfig{
-		maxBytes: DefaultMaxTokenBytes,
+		requireExpiration: true,
+		maxBytes:          DefaultMaxTokenBytes,
 	}
 	for _, opt := range opts {
 		if opt != nil {

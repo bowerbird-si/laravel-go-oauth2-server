@@ -122,8 +122,8 @@ func WithValidatorMaxTokenBytes(limit int) BearerTokenValidatorOption {
 }
 
 // WithRequireExpiration controls whether BearerTokenValidator rejects tokens missing "exp".
-// Defaults to false to match PHP league/oauth2-server LooseValidAt parity; set true for
-// strict expiration enforcement.
+// Defaults to true. Set false for compatibility with PHP tokens without
+// an expiration claim.
 func WithRequireExpiration(required bool) BearerTokenValidatorOption {
 	return func(v *BearerTokenValidator) error {
 		v.requireExpiration = required
@@ -152,8 +152,9 @@ func NewBearerTokenValidator(accessTokens AccessTokenRepository, opts ...BearerT
 		return nil, fmt.Errorf("%w: access token repository is required", ErrInvalidConfig)
 	}
 	v := &BearerTokenValidator{
-		accessTokens:  accessTokens,
-		maxTokenBytes: DefaultMaxTokenBytes,
+		requireExpiration: true,
+		accessTokens:      accessTokens,
+		maxTokenBytes:     DefaultMaxTokenBytes,
 	}
 	for _, opt := range opts {
 		if opt != nil {

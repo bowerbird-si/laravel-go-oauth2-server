@@ -204,3 +204,50 @@ func TestUniqueTokenIdentifierCollisionRetry(t *testing.T) {
 		t.Fatalf("expected ErrUniqueTokenIdentifier after 10 collisions, got %v", err)
 	}
 }
+
+func TestSharedStoreConsumption(t *testing.T) {
+	store := oauth2.NewMemoryStore()
+	for _, consume := range []func(context.Context, string) (bool, error){store.ConsumeAuthCode, store.ConsumeDeviceCode, store.ConsumeRefreshToken} {
+		start := make(chan struct{})
+		winners := make(chan bool, 16)
+		for range 16 {
+			go func() {
+				<-start
+				used, err := consume(t.Context(), "shared")
+				if err != nil {
+					t.Error(err)
+				}
+				winners <- !used
+			}()
+		}
+		close(start)
+		count := 0
+		for range 16 {
+			if <-winners {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("got %d successful claims", count)
+		}
+	}
+}
+
+func TestLoopbackCallbackBytes(t *testing.T) {
+	v := oauth2.NewRedirectURIValidator([]string{"http://127.0.0.1/cb"})
+	for _, uri := range []string{"http://127.1:8080/cb", "http://127.0.0.1:8080/a/../cb", "http://127.0.0.1:8080/%63b", "http://127.0.0.1:/cb", "http://[127.0.0.1]/cb"} {
+		if v.ValidateRedirectURI(uri) {
+			t.Errorf("accepted %s", uri)
+		}
+	}
+}
+
+func TestClientRegistrationReplacement(t *testing.T) {
+	store := oauth2.NewMemoryStore()
+	client := &oauth2.ClientEntity{ID: "test", Confidential: true}
+	store.AddClient(client, "first")
+	store.AddClient(client, "")
+	if valid, err := store.ValidateClient(t.Context(), client.ID, "first", ""); valid || err != nil {
+		t.Fatalf("validation after replacement = %v, %v", valid, err)
+	}
+}

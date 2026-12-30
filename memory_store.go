@@ -2,6 +2,7 @@ package oauth2server
 
 import (
 	"context"
+	"maps"
 	"sync"
 )
 
@@ -66,6 +67,7 @@ func (m *MemoryStore) AddClient(client *ClientEntity, secret string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.clients[client.ID] = client
+	delete(m.clientSecrets, client.ID)
 	if secret != "" {
 		m.clientSecrets[client.ID] = secret
 	}
@@ -292,6 +294,12 @@ func (m *MemoryStore) NewDeviceCode(_ context.Context) (DeviceCode, error) {
 func (m *MemoryStore) PersistDeviceCode(_ context.Context, code DeviceCode) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if entity, ok := code.(*DeviceCodeEntity); ok {
+		copy := *entity
+		copy.scopes = entity.Scopes()
+		copy.scopeIDs = maps.Clone(entity.scopeIDs)
+		code = &copy
+	}
 	m.deviceCodes[code.Identifier()] = code
 	return nil
 }
@@ -300,7 +308,14 @@ func (m *MemoryStore) PersistDeviceCode(_ context.Context, code DeviceCode) erro
 func (m *MemoryStore) GetDeviceCode(_ context.Context, deviceCode string) (DeviceCode, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.deviceCodes[deviceCode], nil
+	code := m.deviceCodes[deviceCode]
+	if entity, ok := code.(*DeviceCodeEntity); ok {
+		copy := *entity
+		copy.scopes = entity.Scopes()
+		copy.scopeIDs = maps.Clone(entity.scopeIDs)
+		return &copy, nil
+	}
+	return code, nil
 }
 
 // RevokeDeviceCode implements DeviceCodeRepository.
@@ -329,3 +344,21 @@ var (
 	_ UserRepository         = (*MemoryStore)(nil)
 	_ DeviceCodeRepository   = (*MemoryStore)(nil)
 )
+
+// ConsumeDeviceCode atomically checks and marks the identifier as used.
+func (m *MemoryStore) ConsumeDeviceCode(ctx context.Context, id string) (alreadyConsumed bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	alreadyConsumed = m.revokedDevices[id]
+	m.revokedDevices[id] = true
+	return alreadyConsumed, nil
+}
+
+// ConsumeRefreshToken atomically checks and marks the identifier as used.
+func (m *MemoryStore) ConsumeRefreshToken(ctx context.Context, id string) (alreadyConsumed bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	alreadyConsumed = m.revokedRefresh[id]
+	m.revokedRefresh[id] = true
+	return alreadyConsumed, nil
+}

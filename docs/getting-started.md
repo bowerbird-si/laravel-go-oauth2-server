@@ -1,6 +1,8 @@
 # Getting started
 
-Install `laravel-go-oauth2-server`, issue your first OAuth 2.0 bearer access token with the framework-free Go core, and wire the Laravel for Go v0.3.0 adapter.
+Install `laravel-go-oauth2-server`, issue your first OAuth 2.0 bearer access token with the framework-free Go core, and wire the Laravel for Go v0.7.0 adapter.
+
+See the [runnable Laravel example](cookbook.md#run-the-laravel-07-example) for a complete in-memory request cycle.
 
 ## Prerequisites
 
@@ -78,7 +80,7 @@ func main() {
 }
 ```
 
-## Laravel for Go v0.3.0 setup
+## Laravel for Go v0.7.0 setup
 
 Register `laraveloauth2.New(...)` in `laravel.Options.Packages`. Keys and TTLs load from `OAUTH2_*` environment variables first, then your configure callback runs:
 

@@ -1,5 +1,5 @@
 // Package laraveloauth2 integrates github.com/bowerbird-si/laravel-go-oauth2-server
-// with Laravel for Go v0.3.0.
+// with Laravel for Go v0.7.0.
 //
 // Register [Package] with [New] in laravel.Options.Packages, supply your
 // repository implementations and signing/encryption keys via OAUTH2_*

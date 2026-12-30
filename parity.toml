@@ -18,7 +18,7 @@ path = "testdata/conformance"
 
 [parity]
 level = "full"
-verified = 2026-12-15
+verified = 2026-12-30
 
 # ---------------------------------------------------------------------------
 # Cryptography: Keys & Defuse v2 Encrypted Payloads
@@ -77,7 +77,8 @@ tests = [
 [[ability]]
 id = "validator.redirect_uri_loopback"
 upstream = "RedirectUriValidator RFC 8252 Section 7.3 loopback matching (http://127.0.0.1 and http://[::1] ignoring port)"
-status = "covered"
+status = "diverged"
+reason = "Only the numeric port may vary on a literal HTTP loopback URI to preserve registered path and query bytes."
 core = true
 tests = [
   "conformance_test.go::TestConformanceValidators",
@@ -98,7 +99,8 @@ tests = [
 [[ability]]
 id = "validator.pkce_plain"
 upstream = "PlainVerifier RFC 7636 plain code challenge verification (disabled by default in Go; opt-in via WithAllowPlainCodeChallenge)"
-status = "covered"
+status = "diverged"
+reason = "The default verifier accepts S256. Enable plain explicitly for legacy clients."
 core = true
 tests = [
   "conformance_test.go::TestConformanceValidators",
@@ -124,7 +126,8 @@ tests = [
 [[ability]]
 id = "resource.bearer_token_validator"
 upstream = "BearerTokenValidator validates Authorization Bearer JWT signature, time claims with leeway, and revocation, attaching oauth_* attributes"
-status = "covered"
+status = "diverged"
+reason = "Require the Bearer scheme and an expiration claim by default to avoid ambiguous or indefinite credentials."
 core = true
 tests = [
   "conformance_test.go::TestConformanceResourceServer",
@@ -307,7 +310,8 @@ tests = [
 [[ability]]
 id = "grant.device_code_token"
 upstream = "DeviceCodeGrant::respondToAccessTokenRequest RFC 8628 polling with authorization_pending, slow_down, expired_token, access_denied, and token issuance"
-status = "covered"
+status = "diverged"
+reason = "Each early poll increases the interval by five seconds up to 300 seconds for RFC 8628 backoff. Denial revokes the code."
 core = true
 tests = [
   "conformance_test.go::TestConformanceGrants",
@@ -381,7 +385,8 @@ tests = [
 [[ability]]
 id = "repositories.traits"
 upstream = "Repository interfaces for clients, scopes, access tokens, auth codes, refresh tokens, users, and device codes with no ORM coupling"
-status = "covered"
+status = "diverged"
+reason = "Storage must claim codes and rotating refresh tokens atomically so concurrent requests cannot both redeem them."
 core = true
 tests = [
   "stdlib_test.go::TestRootPackageUsesStdlibOnly",

@@ -150,11 +150,12 @@ type UserEntity struct {
 func (u UserEntity) Identifier() string { return u.ID }
 
 type tokenBase struct {
-	id     string
-	expiry time.Time
-	userID string
-	client Client
-	scopes []Scope
+	id       string
+	expiry   time.Time
+	userID   string
+	client   Client
+	scopes   []Scope
+	scopeIDs map[string]struct{}
 }
 
 func (t *tokenBase) Identifier() string          { return t.id }
@@ -170,11 +171,14 @@ func (t *tokenBase) AddScope(s Scope) {
 	if s == nil {
 		return
 	}
-	for _, existing := range t.scopes {
-		if existing != nil && existing.Identifier() == s.Identifier() {
-			return
-		}
+	if t.scopeIDs == nil {
+		t.scopeIDs = make(map[string]struct{})
 	}
+	id := s.Identifier()
+	if _, ok := t.scopeIDs[id]; ok {
+		return
+	}
+	t.scopeIDs[id] = struct{}{}
 	t.scopes = append(t.scopes, s)
 }
 

@@ -6,6 +6,6 @@
 // grants (discouraged), JWT bearer token validation (ResourceServer), repository
 // interfaces, events, response types, and net/http middleware.
 //
-// For Laravel for Go v0.3.0 integration, see package
+// For Laravel for Go v0.7.0 integration, see package
 // github.com/bowerbird-si/laravel-go-oauth2-server/laraveloauth2.
 package oauth2server

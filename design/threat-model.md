@@ -41,16 +41,16 @@ This document describes the trust boundaries, attacker capabilities, security co
 ### 3. Authorization Code Replay and Concurrent Redemption
 - **Threat:** An attacker replays a captured authorization code, or races two concurrent token requests with the same code.
 - **Mitigation:**
-  - Auth codes are single-use. Redemption atomically marks the code consumed (via optional `AuthCodeConsumer` or an internal mutex + revocation check) before issuing tokens.
+  - Auth codes are single-use. Redemption atomically marks the code consumed (via the required `AuthCodeConsumer`) before issuing tokens.
   - Replaying an already-consumed or revoked auth code returns `invalid_grant` and revokes any access tokens and refresh tokens previously issued for that auth code (RFC 6749 §4.1.2 / §10.5), via `AuthCodeTokenTracker` if implemented and via an in-memory bounded tracker fallback on `AuthCodeGrant`.
 
 ### 4. Refresh Token Replay, Theft, and Scope Escalation
 - **Threat:** An attacker reuses a rotated refresh token, races refresh calls, uses a refresh token belonging to another client, or requests additional scopes during refresh.
 - **Mitigation:**
-  - Refresh token rotation is enabled by default (`RevokeRefreshTokens = true`): both the old access token and old refresh token are revoked atomically before issuing replacements.
+  - Refresh token rotation is enabled by default (`RevokeRefreshTokens = true`): the repository atomically consumes the refresh token and the server revokes the previous access token before issuing replacements.
   - Replaying a revoked refresh token returns `invalid_grant` and also revokes the associated `access_token_id`.
   - `client_id` in the decrypted refresh token payload must match the authenticated client; mismatches emit `refresh_token.client.failed` and fail.
-  - Requested scopes during refresh must be a strict subset of the scopes encoded in the original refresh token; any added scope returns `invalid_scope`.
+  - Requested scopes during refresh must be a subset of the scopes encoded in the original refresh token; any added scope returns `invalid_scope`.
 
 ### 5. JWT Algorithm Confusion, `alg: none`, and Token Forgery
 - **Threat:** An attacker crafts a JWT with `alg: "none"`, switches `RS256` to `HS256` using the RSA public key as an HMAC secret, supplies `crit` extensions, sends oversized tokens to exhaust CPU/memory, or uses weak RSA keys.

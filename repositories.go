@@ -33,6 +33,8 @@ type AccessTokenRepository interface {
 //
 // PHP equivalent: League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface.
 type RefreshTokenRepository interface {
+	// Atomically mark the identifier used. Return true if already used or revoked.
+	ConsumeRefreshToken(ctx context.Context, id string) (alreadyConsumed bool, err error)
 	NewRefreshToken(ctx context.Context) (RefreshToken, error)
 	PersistNewRefreshToken(ctx context.Context, token RefreshToken) error
 	RevokeRefreshToken(ctx context.Context, tokenID string) error
@@ -43,14 +45,14 @@ type RefreshTokenRepository interface {
 //
 // PHP equivalent: League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface.
 type AuthCodeRepository interface {
+	AuthCodeConsumer
 	NewAuthCode(ctx context.Context) (AuthCode, error)
 	PersistNewAuthCode(ctx context.Context, code AuthCode) error
 	RevokeAuthCode(ctx context.Context, codeID string) error
 	IsAuthCodeRevoked(ctx context.Context, codeID string) (bool, error)
 }
 
-// AuthCodeConsumer is an optional interface that an AuthCodeRepository may
-// implement to atomically mark an authorization code as consumed across
+// AuthCodeConsumer lets an AuthCodeRepository atomically mark an authorization code as consumed across
 // processes or database transactions. It returns alreadyConsumed=true when the
 // code was already used or revoked.
 type AuthCodeConsumer interface {
@@ -77,6 +79,8 @@ type UserRepository interface {
 //
 // PHP equivalent: League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface.
 type DeviceCodeRepository interface {
+	// Atomically mark the identifier used. Return true if already used or revoked.
+	ConsumeDeviceCode(ctx context.Context, id string) (alreadyConsumed bool, err error)
 	NewDeviceCode(ctx context.Context) (DeviceCode, error)
 	PersistDeviceCode(ctx context.Context, code DeviceCode) error
 	GetDeviceCode(ctx context.Context, deviceCode string) (DeviceCode, error)

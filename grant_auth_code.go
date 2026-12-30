@@ -408,7 +408,7 @@ func (g *AuthCodeGrant) RespondToAccessTokenRequest(
 
 	// Atomically consume the authorization code before minting tokens so concurrent
 	// requests cannot redeem the same code twice.
-	alreadyConsumed, err := g.consumeAuthCode(ctx, payload.AuthCodeID)
+	alreadyConsumed, err := g.authCodes.ConsumeAuthCode(ctx, payload.AuthCodeID)
 	if err != nil {
 		return nil, ServerFailure("Failed to consume authorization code", err)
 	}
@@ -491,25 +491,6 @@ func (g *AuthCodeGrant) validateCodeChallenge(payload *authCodePayload, codeVeri
 		return InvalidGrant("Failed to verify `code_verifier`.")
 	}
 	return nil
-}
-
-func (g *AuthCodeGrant) consumeAuthCode(ctx context.Context, codeID string) (bool, error) {
-	if consumer, ok := g.authCodes.(AuthCodeConsumer); ok {
-		return consumer.ConsumeAuthCode(ctx, codeID)
-	}
-	g.redeemMu.Lock()
-	defer g.redeemMu.Unlock()
-	revoked, err := g.authCodes.IsAuthCodeRevoked(ctx, codeID)
-	if err != nil {
-		return false, err
-	}
-	if revoked {
-		return true, nil
-	}
-	if err := g.authCodes.RevokeAuthCode(ctx, codeID); err != nil {
-		return false, err
-	}
-	return false, nil
 }
 
 func (g *AuthCodeGrant) recordIssuedAuthCodeTokens(ctx context.Context, authCodeID, accessTokenID, refreshTokenID string, expiresAt int64) {

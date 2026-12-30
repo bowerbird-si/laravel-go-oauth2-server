@@ -16,11 +16,11 @@ const deviceUserCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 // DeviceCodeGrantOption configures a DeviceCodeGrant.
 type DeviceCodeGrantOption func(*DeviceCodeGrant) error
 
-// WithDeviceRetryInterval configures the RFC 8628 polling interval in seconds (default 5, minimum 1).
+// WithDeviceRetryInterval configures the RFC 8628 polling interval in seconds (default 5, range 1 to 300).
 func WithDeviceRetryInterval(seconds int) DeviceCodeGrantOption {
 	return func(g *DeviceCodeGrant) error {
-		if seconds < 1 {
-			return fmt.Errorf("%w: device retry interval must be at least 1 second", ErrInvalidConfig)
+		if seconds < 1 || seconds > 300 {
+			return fmt.Errorf("%w: device retry interval must be between 1 and 300 seconds", ErrInvalidConfig)
 		}
 		g.retryInterval = seconds
 		return nil
@@ -173,6 +173,8 @@ func (g *DeviceCodeGrant) RespondToDeviceAuthorizationRequest(r *http.Request) (
 // CompleteDeviceAuthorizationRequest records the end user's approval or denial
 // for a pending device code.
 func (g *DeviceCodeGrant) CompleteDeviceAuthorizationRequest(ctx context.Context, deviceCode, userID string, userApproved bool) error {
+	g.pollMu.Lock()
+	defer g.pollMu.Unlock()
 	entity, err := g.deviceCodes.GetDeviceCode(ctx, deviceCode)
 	if err != nil {
 		return ServerFailure("Failed to retrieve device code", err)
@@ -214,7 +216,7 @@ func (g *DeviceCodeGrant) RespondToAccessTokenRequest(
 	if entity.UserIdentifier() == "" {
 		now := g.now()
 		interval := entity.Interval()
-		if interval <= 0 {
+		if interval < g.retryInterval || interval > 300 {
 			interval = g.retryInterval
 		}
 		tooSoon := g.deviceCodePolledTooSoon(entity.LastPolledAt(), interval, now)
@@ -241,18 +243,24 @@ func (g *DeviceCodeGrant) RespondToAccessTokenRequest(
 
 	if !entity.UserApproved() {
 		// Revoke denied device code so it cannot be polled further.
-		_ = g.deviceCodes.RevokeDeviceCode(ctx, entity.Identifier())
+		err := g.deviceCodes.RevokeDeviceCode(ctx, entity.Identifier())
 		g.pollMu.Unlock()
+		if err != nil {
+			return nil, ServerFailure("Failed to revoke device code", err)
+		}
 		return nil, AccessDenied("", "", nil)
 	}
 
 	// Atomically revoke before issuing tokens so concurrent polls cannot mint duplicates.
-	if err := g.deviceCodes.RevokeDeviceCode(ctx, entity.Identifier()); err != nil {
-		g.pollMu.Unlock()
+	used, err := g.deviceCodes.ConsumeDeviceCode(ctx, entity.Identifier())
+	g.pollMu.Unlock()
+	if err != nil {
 		return nil, ServerFailure("Failed to revoke device code", err)
 	}
-	g.pollMu.Unlock()
 
+	if used {
+		return nil, InvalidRequest("device_code", "Device code has been revoked", nil)
+	}
 	finalScopes, err := g.deps.scopes.FinalizeScopes(ctx, entity.Scopes(), g.Identifier(), client, entity.UserIdentifier(), "")
 	if err != nil {
 		return nil, ServerFailure("Failed to finalize scopes", err)

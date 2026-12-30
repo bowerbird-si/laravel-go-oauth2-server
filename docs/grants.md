@@ -35,7 +35,7 @@ if err := authServer.EnableGrantType(oauth2.NewClientCredentialsGrant(), time.Ho
 
 Use `NewRefreshTokenGrant` to exchange an encrypted refresh token for a fresh access token and rotated refresh token.
 
-- Rotation is enabled by default (`RevokeRefreshTokens = true`): both the previous access token and previous refresh token are revoked atomically before minting replacements.
+- Rotation is enabled by default (`RevokeRefreshTokens = true`): the previous refresh token is claimed and its access token revoked before minting replacements.
 - Replaying a revoked refresh token fails with `ErrInvalidRefreshToken` and revokes the associated access token ID.
 - Scope requests during refresh may narrow the original scopes, never add new ones; adding a scope returns `ErrInvalidScope`.
 

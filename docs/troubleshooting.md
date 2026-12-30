@@ -42,7 +42,7 @@ Diagnose and resolve common setup, key loading, PKCE, refresh token, device poll
 ## Frequently asked questions
 
 **Why does `laraveloauth2` stay separate from the root package?**
-The root `oauth2server` package imports only the Go standard library so it works in any Go service, has zero ORM coupling, and builds cleanly on 32-bit `GOARCH=386` targets. The `laraveloauth2` subpackage adds Laravel for Go v0.3.0 configuration, middleware, and `DontFlash` wiring.
+The root `oauth2server` package imports only the Go standard library so it works in any Go service, has zero ORM coupling, and builds cleanly on 32-bit `GOARCH=386` targets. The `laraveloauth2` subpackage adds Laravel for Go v0.7.0 configuration, middleware, and `DontFlash` wiring.
 
 **Should I use `GenerateDefuseKey` or `NewEncryptionKeyFromPassword`?**
 Prefer a 32-byte key (`GenerateDefuseKey` / `ParseDefuseKey`). Password keys run 100,000 iterations of PBKDF2-HMAC-SHA256 on every encrypt and decrypt call, which adds CPU latency under load.

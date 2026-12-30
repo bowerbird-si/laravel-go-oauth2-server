@@ -13,7 +13,7 @@ import (
 )
 
 // Package installs OAuth 2.0 authorization and resource server services into
-// a Laravel for Go v0.3.0 application.
+// a Laravel for Go v0.7.0 application.
 type Package struct {
 	configure []func(*Config)
 }
