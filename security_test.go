@@ -251,3 +251,51 @@ func TestClientRegistrationReplacement(t *testing.T) {
 		t.Fatalf("validation after replacement = %v, %v", valid, err)
 	}
 }
+
+func TestRepositoryTransitions(t *testing.T) {
+	ctx := t.Context()
+	store := oauth2.NewMemoryStore()
+	now := time.Unix(50, 0)
+	d, _ := store.NewDeviceCode(ctx)
+	d.SetIdentifier("id")
+	d.SetExpiry(now)
+	if err := store.PersistDeviceCode(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := store.DecideDeviceCode(ctx, "id", "a", true, now.Add(time.Second)); ok {
+		t.Fatal("expired")
+	}
+	if ok, _ := store.DecideDeviceCode(ctx, "id", "b", false, now); !ok {
+		t.Fatal("decision")
+	}
+	_, _ = store.PollDeviceCode(ctx, "id", now, 5)
+	if ok, _ := store.DecideDeviceCode(ctx, "id", "a", true, now); ok {
+		t.Fatal("second decision")
+	}
+	got, _ := store.GetDeviceCode(ctx, "id")
+	if got.UserIdentifier() != "b" || got.UserApproved() || got.LastPolledAt() != nil {
+		t.Fatal("decision changed")
+	}
+	if _, err := store.CloseFamily(ctx, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.RecordTokens(ctx, "root", oauth2.TokenPair{AccessID: "a"}); ok || err != nil {
+		t.Fatal("expected closed family")
+	}
+}
+func TestRegistrationAndRequestFormat(t *testing.T) {
+	now := time.Now()
+	srv, _, store := setupTestServer(t, &now)
+	grant, _ := oauth2.NewAuthCodeGrant(store, store, 48*time.Hour)
+	if err := srv.EnableGrantType(grant, time.Hour); !errors.Is(err, oauth2.ErrInvalidConfig) {
+		t.Fatal("expected TTL error")
+	}
+	req := httptest.NewRequest("POST", "/token", strings.NewReader(`{"scope":["read"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	if err := srv.RespondToAccessTokenRequest(req, httptest.NewRecorder()); !errors.Is(err, oauth2.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if !(&oauth2.AuthenticatedToken{UserID: "app", ClientID: "app"}).IsClientToken() {
+		t.Fatal("expected client subject")
+	}
+}

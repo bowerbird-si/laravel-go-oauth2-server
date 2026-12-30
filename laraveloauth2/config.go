@@ -118,7 +118,7 @@ type Config struct {
 // DefaultConfig returns secure defaults for Laravel for Go OAuth 2.0 servers.
 func DefaultConfig() Config {
 	return Config{
-		KeyPermissionsCheck:         true,
+		KeyPermissionsCheck: true, StrictKeyPermissions: true,
 		AccessTokenTTL:              oauth2.DefaultAccessTokenTTL,
 		RefreshTokenTTL:             oauth2.DefaultRefreshTokenTTL,
 		AuthCodeTTL:                 10 * time.Minute,
@@ -294,3 +294,15 @@ func (c Config) LogValue() slog.Value {
 		slog.String("encryption_password", "[REDACTED]"),
 	)
 }
+
+// String omits credentials and application callbacks.
+func (Config) String() string { return "Config([REDACTED])" }
+
+// GoString returns the redacted representation.
+func (c Config) GoString() string { return c.String() }
+
+// Format redacts configuration for every format verb.
+func (c Config) Format(s fmt.State, _ rune) { fmt.Fprint(s, c.String()) }
+
+// MarshalJSON omits credentials.
+func (Config) MarshalJSON() ([]byte, error) { return []byte(`"[REDACTED]"`), nil }

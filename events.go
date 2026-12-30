@@ -161,3 +161,12 @@ func (e *EventEmitter) Emit(event Event) {
 		l.fn(event)
 	}
 }
+
+// EventRefreshTokenReused identifies a repeated presentation after rotation.
+const EventRefreshTokenReused = "refresh_token.reused"
+
+// RefreshTokenReuseEvent carries token, user and client identifiers.
+type RefreshTokenReuseEvent struct {
+	RequestEvent
+	TokenID, UserID, ClientID string
+}

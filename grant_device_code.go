@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
-	"sync"
 	"time"
 )
 
@@ -54,7 +53,6 @@ type DeviceCodeGrant struct {
 	retryInterval                  int
 	includeVerificationURIComplete bool
 	intervalVisibility             bool
-	pollMu                         sync.Mutex
 }
 
 // NewDeviceCodeGrant creates an RFC 8628 Device Authorization grant.
@@ -173,22 +171,15 @@ func (g *DeviceCodeGrant) RespondToDeviceAuthorizationRequest(r *http.Request) (
 // CompleteDeviceAuthorizationRequest records the end user's approval or denial
 // for a pending device code.
 func (g *DeviceCodeGrant) CompleteDeviceAuthorizationRequest(ctx context.Context, deviceCode, userID string, userApproved bool) error {
-	g.pollMu.Lock()
-	defer g.pollMu.Unlock()
-	entity, err := g.deviceCodes.GetDeviceCode(ctx, deviceCode)
-	if err != nil {
-		return ServerFailure("Failed to retrieve device code", err)
-	}
-	if entity == nil {
-		return InvalidRequest("device_code", "Device code does not exist", nil)
-	}
 	if userID == "" {
 		return InvalidRequest("user_id", "User ID is required", nil)
 	}
-	entity.SetUserIdentifier(userID)
-	entity.SetUserApproved(userApproved)
-	if err := g.deviceCodes.PersistDeviceCode(ctx, entity); err != nil {
-		return ServerFailure("Failed to persist device code", err)
+	won, err := g.deviceCodes.DecideDeviceCode(ctx, deviceCode, userID, userApproved, g.now())
+	if err != nil {
+		return ServerFailure("Failed to decide device code", err)
+	}
+	if !won {
+		return InvalidRequest("device_code", "Device code is not pending", nil)
 	}
 	return nil
 }
@@ -206,36 +197,17 @@ func (g *DeviceCodeGrant) RespondToAccessTokenRequest(
 		return nil, err
 	}
 
-	g.pollMu.Lock()
 	entity, err := g.validateDeviceCode(r, client)
 	if err != nil {
-		g.pollMu.Unlock()
 		return nil, err
 	}
 
 	if entity.UserIdentifier() == "" {
-		now := g.now()
-		interval := entity.Interval()
-		if interval < g.retryInterval || interval > 300 {
-			interval = g.retryInterval
+		early, err := g.deviceCodes.PollDeviceCode(ctx, entity.Identifier(), g.now(), g.retryInterval)
+		if err != nil {
+			return nil, ServerFailure("Failed to update device poll", err)
 		}
-		tooSoon := g.deviceCodePolledTooSoon(entity.LastPolledAt(), interval, now)
-		entity.SetLastPolledAt(now)
-		if tooSoon {
-			// RFC 8628 §3.5: increase minimum polling interval by 5 seconds on slow_down (capped at 300s).
-			nextInterval := interval + 5
-			if nextInterval > 300 {
-				nextInterval = 300
-			}
-			entity.SetInterval(nextInterval)
-		}
-		if persistErr := g.deviceCodes.PersistDeviceCode(ctx, entity); persistErr != nil {
-			g.pollMu.Unlock()
-			return nil, ServerFailure("Failed to update device code poll timestamp", persistErr)
-		}
-		g.pollMu.Unlock()
-
-		if tooSoon {
+		if early {
 			return nil, SlowDown("", nil)
 		}
 		return nil, AuthorizationPending("", nil)
@@ -244,7 +216,6 @@ func (g *DeviceCodeGrant) RespondToAccessTokenRequest(
 	if !entity.UserApproved() {
 		// Revoke denied device code so it cannot be polled further.
 		err := g.deviceCodes.RevokeDeviceCode(ctx, entity.Identifier())
-		g.pollMu.Unlock()
 		if err != nil {
 			return nil, ServerFailure("Failed to revoke device code", err)
 		}
@@ -253,7 +224,6 @@ func (g *DeviceCodeGrant) RespondToAccessTokenRequest(
 
 	// Atomically revoke before issuing tokens so concurrent polls cannot mint duplicates.
 	used, err := g.deviceCodes.ConsumeDeviceCode(ctx, entity.Identifier())
-	g.pollMu.Unlock()
 	if err != nil {
 		return nil, ServerFailure("Failed to revoke device code", err)
 	}
@@ -321,13 +291,6 @@ func (g *DeviceCodeGrant) validateDeviceCode(r *http.Request, client Client) (De
 	}
 
 	return entity, nil
-}
-
-func (g *DeviceCodeGrant) deviceCodePolledTooSoon(lastPoll *time.Time, interval int, now time.Time) bool {
-	if lastPoll == nil {
-		return false
-	}
-	return lastPoll.Unix()+int64(interval) > now.Unix()
 }
 
 func (g *DeviceCodeGrant) issueDeviceCode(ctx context.Context, client Client, scopes []Scope) (DeviceCode, error) {

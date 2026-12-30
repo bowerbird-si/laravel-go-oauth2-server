@@ -88,7 +88,7 @@ func WithPermissionWarningHandler(fn func(path string, mode fs.FileMode)) CryptK
 // PHP equivalent: new League\OAuth2\Server\CryptKey($keyPath, $passPhrase, $keyPermissionsCheck).
 func NewCryptKey(pemOrPath string, opts ...CryptKeyOption) (*CryptKey, error) {
 	cfg := cryptKeyConfig{
-		permissionsCheck: true,
+		permissionsCheck: true, strictPermissions: true,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -139,7 +139,7 @@ func NewCryptKey(pemOrPath string, opts ...CryptKeyOption) (*CryptKey, error) {
 			if cfg.onPermWarning != nil {
 				cfg.onPermWarning(keyPath, mode)
 			}
-			if cfg.strictPermissions {
+			if cfg.strictPermissions && key.IsPrivate() {
 				return nil, fmt.Errorf("%w: key file permissions %04o are too permissive (expected 0400, 0440, 0600, 0640, or 0660)", ErrInvalidKey, mode)
 			}
 		}

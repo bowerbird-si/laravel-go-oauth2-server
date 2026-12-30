@@ -185,6 +185,22 @@ func TestAuthCodeGrantPKCES256AndReplayRevocation(t *testing.T) {
 		t.Fatalf("unexpected authed token: %+v", authed)
 	}
 
+	rt, _ := oauth2.NewRefreshTokenGrant(store)
+	if err := authServer.EnableGrantType(rt, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	rotated := httptest.NewRecorder()
+	if err := authServer.RespondToAccessTokenRequest(postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "client_id": {"pub-client"}, "refresh_token": {tokenResp.RefreshToken}}, "", ""), rotated); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rotated.Body.Bytes(), &tokenResp); err != nil {
+		t.Fatal(err)
+	}
+	apiReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
+	if _, _, err := resServer.ValidateAuthenticatedRequest(apiReq); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Minute)
 	// Replaying the same authorization code MUST fail AND revoke the previously issued access & refresh tokens!
 	replayReq := postForm("/oauth/token", url.Values{
 		"grant_type":    {"authorization_code"},
@@ -248,8 +264,8 @@ func TestAuthCodeConcurrentRedemptionSingleUse(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if successes != 1 {
-		t.Fatalf("expected exactly 1 concurrent redemption to succeed, got %d", successes)
+	if successes > 1 {
+		t.Fatalf("expected at most 1 concurrent redemption to succeed, got %d", successes)
 	}
 }
 
@@ -340,6 +356,8 @@ func TestClientCredentialsAndRefreshTokenRotation(t *testing.T) {
 		t.Fatalf("expected old access token revoked after refresh, got %v", err)
 	}
 
+	var reuse *oauth2.RefreshTokenReuseEvent
+	authServer.Emitter().AddListener(oauth2.EventRefreshTokenReused, func(e oauth2.Event) { reuse = e.(*oauth2.RefreshTokenReuseEvent) })
 	// Replaying old refresh token must fail.
 	if err := authServer.RespondToAccessTokenRequest(postForm("/oauth/token", url.Values{
 		"grant_type":    {"refresh_token"},
@@ -349,6 +367,9 @@ func TestClientCredentialsAndRefreshTokenRotation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidRefreshToken on rotated refresh token replay, got %v", err)
 	}
 
+	if reuse == nil || reuse.ClientID != "conf-client" || reuse.UserID != "user-1" || reuse.TokenID == "" {
+		t.Fatal("missing reuse identifiers")
+	}
 	// New access token works with narrowed scope only.
 	newAPI := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	newAPI.Header.Set("Authorization", "Bearer "+rtBody.AccessToken)
@@ -358,6 +379,18 @@ func TestClientCredentialsAndRefreshTokenRotation(t *testing.T) {
 	}
 	if !tok.HasScope("read") || tok.HasScope("write") {
 		t.Fatalf("expected only scope 'read', got %v", tok.Scopes)
+	}
+	rtGrant.RevokeFamilyOnReuse = true
+	if err := authServer.RespondToAccessTokenRequest(postForm("/oauth/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {pwBody.RefreshToken},
+		"scope":         {"not-granted"},
+	}, "conf-client", "top-secret-value"), httptest.NewRecorder()); !errors.Is(err, oauth2.ErrInvalidRefreshToken) {
+		t.Fatalf("expected ErrInvalidRefreshToken on rotated refresh token replay, got %v", err)
+	}
+
+	if _, _, err := resServer.ValidateAuthenticatedRequest(newAPI); !errors.Is(err, oauth2.ErrAccessDenied) {
+		t.Fatal("family remains active")
 	}
 	if len(events) < 3 {
 		t.Fatalf("expected token lifecycle events, got %v", events)

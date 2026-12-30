@@ -92,6 +92,19 @@ func buildService(cfg Config) (*service, error) {
 		return nil, err
 	}
 
+	if cfg.EnableClientCredentials || cfg.EnableDeviceCode || cfg.EnablePassword || cfg.EnableImplicit || cfg.EnableAuthCode || cfg.EnableRefreshToken || len(cfg.ExtraGrants) > 0 {
+		switch {
+		case privKey == nil:
+			return nil, errors.New("OAuth2 signing key required")
+		case cipher == nil:
+			return nil, errors.New("OAuth2 encryption key required")
+		case cfg.Clients == nil || cfg.AccessTokens == nil || cfg.Scopes == nil:
+			return nil, errors.New("OAuth2 Clients, AccessTokens and Scopes repositories required")
+		}
+	}
+	if pubKey == nil || cfg.AccessTokens == nil {
+		return nil, errors.New("OAuth2 public key and AccessTokens repository required")
+	}
 	svc := &service{config: cfg}
 
 	// Build AuthorizationServer when signing key, cipher, and core repos are present.

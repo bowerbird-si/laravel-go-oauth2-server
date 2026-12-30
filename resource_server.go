@@ -358,3 +358,8 @@ func NewResourceServer(accessTokens AccessTokenRepository, publicKey *CryptKey, 
 func (s *ResourceServer) ValidateAuthenticatedRequest(r *http.Request) (*http.Request, *AuthenticatedToken, error) {
 	return s.validator.ValidateAuthorization(r)
 }
+
+// IsClientToken reports subject equality. Keep user and client IDs disjoint.
+func (t *AuthenticatedToken) IsClientToken() bool {
+	return t != nil && t.ClientID != "" && t.ClientID == t.UserID
+}

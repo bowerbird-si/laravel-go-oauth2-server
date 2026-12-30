@@ -42,7 +42,7 @@ This document describes the trust boundaries, attacker capabilities, security co
 - **Threat:** An attacker replays a captured authorization code, or races two concurrent token requests with the same code.
 - **Mitigation:**
   - Auth codes are single-use. Redemption atomically marks the code consumed (via the required `AuthCodeConsumer`) before issuing tokens.
-  - Replaying an already-consumed or revoked auth code returns `invalid_grant` and revokes any access tokens and refresh tokens previously issued for that auth code (RFC 6749 §4.1.2 / §10.5), via `AuthCodeTokenTracker` if implemented and via an in-memory bounded tracker fallback on `AuthCodeGrant`.
+  - Authorization code replay closes the family through the required `TokenFamilyTracker` on the refresh repository and revokes tracked access and refresh tokens, including replacements.
 
 ### 4. Refresh Token Replay, Theft, and Scope Escalation
 - **Threat:** An attacker reuses a rotated refresh token, races refresh calls, uses a refresh token belonging to another client, or requests additional scopes during refresh.
@@ -59,7 +59,7 @@ This document describes the trust boundaries, attacker capabilities, security co
   - Protected header `alg` must match the pinned algorithm and key type before signature verification runs.
   - Any `crit` header parameter is rejected.
   - Compact JWT size is bounded (`DefaultMaxTokenBytes = 16 KiB`), strict unpadded base64url is enforced, and RSA keys below 2048 bits are rejected.
-  - Temporal claims (`exp`, `nbf`, `iat`) are checked against an injectable clock with optional bounded leeway; `jti` revocation is checked via `AccessTokenRepository.IsAccessTokenRevoked`.
+  - Non-empty `jti`, `sub` and a non-empty first audience are required. Temporal claims (`exp`, `nbf`, `iat`) are checked against an injectable clock with optional non-negative leeway; `jti` revocation is checked via `AccessTokenRepository.IsAccessTokenRevoked`.
 
 ### 6. Encrypted Payload Tampering and CPU DoS
 - **Threat:** An attacker submits tampered or huge hex strings as `code` or `refresh_token` to trigger padding/MAC oracles or expensive PBKDF2 loops.
@@ -78,8 +78,8 @@ This document describes the trust boundaries, attacker capabilities, security co
 ### 8. Secret Leakage in Logs, Errors, and Session Flash
 - **Threat:** Private keys, passphrases, encryption keys, client secrets, or tokens leak via `fmt`, `slog`, JSON marshaling, error strings, or Laravel flashed form inputs.
 - **Mitigation:**
-  - `CryptKey`, `EncryptionKey`, and `Secret` redact their contents in `String`, `GoString`, `LogValue`, `Format`, `MarshalText`, and `MarshalJSON`.
-  - Error messages never echo private keys, passphrases, encryption keys, client secrets, code verifiers, or raw tokens.
+  - `CryptKey`, `EncryptionKey` and `laraveloauth2.Config` redact fmt, slog and JSON output. Keep raw fields, events, requests and responses out of logs.
+  - Use the public OAuth error response. Keep internal causes and application-supplied error text private.
   - The Laravel adapter (`laraveloauth2`) registers `client_secret`, `password`, `code`, `code_verifier`, `refresh_token`, `device_code`, and `access_token` in `web.Errors{DontFlash: ...}`.
 
 ### 9. Unbounded Token and Code Lifetimes
@@ -91,7 +91,7 @@ This document describes the trust boundaries, attacker capabilities, security co
 - **Threat:** A device polls the token endpoint aggressively or attempts to brute-force user codes.
 - **Mitigation:**
   - `DeviceCodeGrant` enforces `retryInterval` (minimum 1 second, default 5 seconds), updates `LastPolledAt` on every pending poll, and returns `slow_down` when polled too early.
-  - Device codes are single-use (revoked once tokens are issued) and expire strictly at `Expiry`.
+  - Device codes are consumed before issuance and expire after the Unix second of `Expiry`.
 
 ### 11. Legacy Grants (`PasswordGrant`, `ImplicitGrant`)
 - **Threat:** Legacy OAuth 2.0 grants expose user credentials to clients (`password`) or leak access tokens in URLs/browser history (`implicit`).
@@ -107,3 +107,13 @@ Applications using this package must still enforce:
 - HTTP-level rate limiting on `/oauth/token`, `/oauth/device`, and user-code verification endpoints;
 - Constant-time secret verification (or bcrypt/argon2 password hashing) in custom `ClientRepository` and `UserRepository` implementations;
 - Persistent storage of revoked token IDs and auth-code token lineage across process restarts and multiple server replicas.
+
+## Storage and request limits
+
+Use the same durable refresh repository for authorization codes and rotation across workers. Keep consumed code IDs and their token history while any descendant can still be used. Replays close the family even after code expiry.
+
+- Serialize `RecordTokens` and `CloseFamily` on the same family. Record the access ID, optional refresh ID and reverse lookup from refresh ID to family in one transaction. Closing marks even an empty family closed and returns all recorded pairs for revocation. Reject late inserts so the issuer can revoke the new pair. Propagate storage errors.
+- Reuse of a revoked, unexpired refresh token emits `refresh_token.reused` with token, user and client IDs. Set `RevokeFamilyOnReuse` on the refresh grant before registration to revoke descendants too. Log only the identifiers.
+- `DecideDeviceCode` must atomically set user and decision only for a pending, unrevoked code through its expiry second. Return whether the write succeeded. `PollDeviceCode` updates only the pending code's poll time and interval atomically and reports an early poll. Never save a stale device snapshot.
+
+Prefer a generated Defuse key. Password mode runs 100,000 PBKDF2 rounds even for a correctly shaped input with an invalid tag. Rate-limit token requests before decryption and cap concurrent requests.

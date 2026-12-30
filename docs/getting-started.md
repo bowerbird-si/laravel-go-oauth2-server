@@ -155,3 +155,11 @@ func appOptions(store *oauth2.MemoryStore) laravel.Options {
 - Configure all OAuth 2.0 grants in [Grants and flows](grants.md).
 - Protect API endpoints in [Resource server](resource-server.md).
 - Review end-to-end recipes in [Cookbook](cookbook.md).
+
+## Distinguish machine and user access
+
+Client credentials put the client ID in the subject, as in PHP. `AuthenticatedToken.IsClientToken()` checks whether those IDs match. Keep client and user IDs in separate namespaces. If they can overlap, equality cannot establish the grant type. Check trusted issuance records before authorizing a user action.
+
+Prefer a generated Defuse key. Password mode runs 100,000 PBKDF2 rounds even for a correctly shaped input with an invalid tag. Rate-limit token requests before decryption and cap concurrent requests.
+
+Send form-encoded token requests. JSON receives `invalid_request`. Use `DefaultConfig()` and private key mode 0600. Boot requires a verification key and access repository. Enabling grants also requires signing and encryption keys and the corresponding repositories.

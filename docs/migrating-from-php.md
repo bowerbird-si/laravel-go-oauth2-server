@@ -63,12 +63,12 @@ err = server.EnableGrantType(grant, time.Hour)
 ## Deliberate security differences from PHP
 
 - **PKCE `S256` enforced by default:** PHP enables both `S256` and `plain` and defaults `code_challenge_method` to `plain` when omitted. Go accepts only `S256` by default; pass `WithAllowPlainCodeChallenge(true)` (or `OAUTH2_ALLOW_PLAIN_PKCE=true`) to accept `plain`.
-- **Auth code replay revokes issued tokens:** Replaying a used authorization code returns `invalid_grant` and also revokes access and refresh tokens previously issued for that code. Implement `AuthCodeConsumer` and `AuthCodeTokenTracker` for multi-instance durability.
+- **Auth code replay revokes issued tokens:** Replaying a used authorization code returns `invalid_grant` and also revokes access and refresh tokens previously issued for that code. Implement `AuthCodeConsumer` and `TokenFamilyTracker` for multi-instance durability.
 - **RFC 8628 `slow_down` interval backoff:** Polling a pending device code too soon returns `slow_down` and increases the required polling interval by 5 seconds per RFC 8628 Section 3.5 (PHP keeps a fixed interval).
 - **Bounded token and code lifetimes:** Zero, negative, or oversized TTLs are rejected at configuration time (configurable via `WithMaxAccessTokenTTL`, `WithMaxRefreshTokenTTL`, `WithMaxAuthCodeTTL`, `WithMaxDeviceCodeTTL`).
 - **Cryptographic hardening:** RSA keys below 2048 bits are rejected; JWT headers with `crit` or duplicate JSON keys are rejected; encrypted ciphertexts and JWTs enforce byte-size limits before decoding or PBKDF2 derivation.
 - **No open redirects:** `ServerError.WriteHTTPResponse` and `RedirectResponse` refuse CR/LF, relative paths, and unsafe schemes (`javascript:`, `data:`, `vbscript:`, `blob:`, `file:`).
-- **Key permissions:** `NewCryptKey` invokes an optional `WithPermissionWarningHandler` callback (or fails when `WithStrictKeyPermissions(true)` is set) rather than calling PHP's `trigger_error`.
+- Private key files require restrictive Unix modes by default. Use 0600. To opt out explicitly use `WithKeyPermissionsCheck(false)`.
 
 ## Request and token boundaries
 
@@ -81,3 +81,7 @@ A JWT expires at `exp` plus any configured leeway. Authorization codes, device c
 Like league/oauth2-server 9.5.0, this package validates bearer tokens locally and checks revocation in the repository. It does not expose an RFC 7662 introspection endpoint.
 
 The resource server requires the `Bearer` scheme and an `exp` claim by default. PHP also accepts a bare signed JWT and allows a missing `exp`. For legacy tokens without `exp`, use `WithResourceRequireExpiration(false)`.
+
+## Device decisions and token history
+
+Only the first decision on a pending, unexpired device code counts. Polls cannot overwrite consent. PHP 9.5.0 permits replacing decisions. The encrypted payload format stays the same. Import token history separately if replay must revoke descendants created by another issuer. A refresh token without history starts a family on first rotation. See [storage requirements](security.md).

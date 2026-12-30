@@ -14,6 +14,8 @@ import (
 //
 // PHP equivalent: League\OAuth2\Server\Grant\RefreshTokenGrant.
 type RefreshTokenGrant struct {
+	// RevokeFamilyOnReuse closes the family on reuse when enabled before registration.
+	RevokeFamilyOnReuse bool
 	baseGrant
 }
 
@@ -61,14 +63,27 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 	if err != nil {
 		return nil, ServerFailure("Failed to check refresh token status", err)
 	}
-	if revoked {
-		// Defense-in-depth: revoke associated access token on refresh token replay.
-		if oldData.AccessTokenID != "" {
-			_ = g.deps.accessTokens.RevokeAccessToken(ctx, oldData.AccessTokenID)
-		}
-		return nil, InvalidRefreshToken("Token has been revoked", nil)
+	family, err := g.refreshTokens.TokenFamily(ctx, oldData.RefreshTokenID)
+	if err != nil {
+		return nil, ServerFailure("Failed to load token family", err)
 	}
-
+	reused := func() error {
+		g.emit(&RefreshTokenReuseEvent{RequestEvent: RequestEvent{name: EventRefreshTokenReused, request: r}, TokenID: oldData.RefreshTokenID, UserID: stringifyUserID(oldData.UserID), ClientID: oldData.ClientID})
+		if g.RevokeFamilyOnReuse {
+			if err := g.closeFamily(ctx, family); err != nil {
+				return err
+			}
+		}
+		if oldData.AccessTokenID != "" {
+			if err := g.deps.accessTokens.RevokeAccessToken(ctx, oldData.AccessTokenID); err != nil {
+				return ServerFailure("Failed to revoke access token", err)
+			}
+		}
+		return InvalidRefreshToken("Token has been revoked", nil)
+	}
+	if revoked {
+		return nil, reused()
+	}
 	// Validate requested scopes (defaulting to the refresh token's original scopes)
 	// and strictly enforce no scope escalation.
 	scopeStr, _, err := getRequestParam(r, "scope", strings.Join(oldData.Scopes, " "))
@@ -102,7 +117,7 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 			return nil, ServerFailure("Failed to revoke old refresh token", err)
 		}
 		if used {
-			return nil, InvalidRefreshToken("Token has been revoked", nil)
+			return nil, reused()
 		}
 	}
 	if oldData.AccessTokenID != "" {
@@ -114,13 +129,16 @@ func (g *RefreshTokenGrant) RespondToAccessTokenRequest(
 	if err != nil {
 		return nil, err
 	}
-	g.emit(NewRequestAccessTokenEvent(EventAccessTokenIssued, r, accessToken))
-	responseType.SetAccessToken(accessToken)
-
 	refreshToken, err := g.issueRefreshToken(ctx, accessToken)
 	if err != nil {
 		return nil, err
 	}
+	if err := g.trackPair(ctx, family, accessToken, refreshToken); err != nil {
+		return nil, err
+	}
+	g.emit(NewRequestAccessTokenEvent(EventAccessTokenIssued, r, accessToken))
+	responseType.SetAccessToken(accessToken)
+
 	if refreshToken != nil {
 		g.emit(NewRequestRefreshTokenEvent(EventRefreshTokenIssued, r, refreshToken))
 		responseType.SetRefreshToken(refreshToken)

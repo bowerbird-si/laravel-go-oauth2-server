@@ -94,6 +94,8 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
+- Only the first decision on a pending, unexpired device code counts. Polls cannot overwrite consent.
+
 - The resource server requires the `Bearer` scheme and an `exp` claim by default. PHP also accepts a bare signed JWT and allows a missing `exp`. For legacy tokens without `exp`, use `WithResourceRequireExpiration(false)`.
 
 - Loopback redirects may vary only in the numeric port. Register a literal HTTP loopback address and preserve the path and query bytes.
@@ -101,7 +103,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - Authorization codes, approved device codes and rotating refresh tokens require an atomic claim in the repository.
 
 - **PKCE `S256` enforced by default:** `AuthCodeGrant` rejects `plain` PKCE challenges unless explicitly enabled with `WithAllowPlainCodeChallenge(true)` (or `OAUTH2_ALLOW_PLAIN_PKCE=true`).
-- **Authorization code replay revocation:** Replaying a used authorization code returns `invalid_grant` and revokes access and refresh tokens previously issued for that code (via `AuthCodeTokenTracker` and a bounded in-memory fallback).
+- Authorization code replay closes the family through the required `TokenFamilyTracker` on the refresh repository and revokes tracked access and refresh tokens, including replacements.
 - **Bounded lifetimes and cryptographic hardening:** Non-positive or excessive TTLs are rejected at configuration time, RSA keys require at least 2048 bits, JWT verification pins a single asymmetric algorithm and rejects `alg: "none"`, `HS*`, `crit`, and duplicate JSON keys, and redirect responses refuse CR/LF and unsafe URI schemes.
 - **Legacy grants documented as discouraged:** `PasswordGrant` and `ImplicitGrant` are ported for parity but disabled by default and discouraged per RFC 9700.
 
@@ -118,7 +120,7 @@ Install the module with `go get github.com/bowerbird-si/laravel-go-oauth2-server
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-35 tests · 125 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+39 tests · 125 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

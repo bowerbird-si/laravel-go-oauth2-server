@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/big"
 	"strings"
@@ -391,7 +392,7 @@ func decodeJSONObject(data []byte) (map[string]any, error) {
 		return nil, errors.New("expected JSON object")
 	}
 	// Reject trailing tokens after the root object.
-	if _, err := dec.Token(); err == nil {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("trailing data after JSON object")
 	}
 	return obj, nil
@@ -503,6 +504,9 @@ func parseAndValidateClaims(m map[string]any, now time.Time, leeway time.Duratio
 		out.Subject = s
 	}
 
+	if out.ClientID == "" || out.Subject == "" || out.TokenID == "" {
+		return nil, errors.New("required token identity claim missing")
+	}
 	if scopesRaw, ok := m["scopes"]; ok && scopesRaw != nil {
 		switch v := scopesRaw.(type) {
 		case []any:

@@ -1,6 +1,9 @@
 package oauth2server
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // ClientRepository loads and authenticates OAuth 2.0 clients.
 //
@@ -33,6 +36,7 @@ type AccessTokenRepository interface {
 //
 // PHP equivalent: League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface.
 type RefreshTokenRepository interface {
+	TokenFamilyTracker
 	// Atomically mark the identifier used. Return true if already used or revoked.
 	ConsumeRefreshToken(ctx context.Context, id string) (alreadyConsumed bool, err error)
 	NewRefreshToken(ctx context.Context) (RefreshToken, error)
@@ -59,13 +63,17 @@ type AuthCodeConsumer interface {
 	ConsumeAuthCode(ctx context.Context, codeID string) (alreadyConsumed bool, err error)
 }
 
-// AuthCodeTokenTracker is an optional interface that an AuthCodeRepository may
-// implement to persist the mapping from authorization code ID to issued token
-// IDs so that replaying a used authorization code revokes all previously issued
-// access and refresh tokens even across server restarts (RFC 6749 §4.1.2 / §10.5).
-type AuthCodeTokenTracker interface {
-	RecordAuthCodeTokens(ctx context.Context, authCodeID, accessTokenID, refreshTokenID string) error
-	RevokeTokensForAuthCode(ctx context.Context, authCodeID string) error
+// TokenPair contains identifiers only.
+type TokenPair struct{ AccessID, RefreshID string }
+
+// TokenFamilyTracker is shared by authorization-code and refresh grants.
+type TokenFamilyTracker interface {
+	// TokenFamily returns the root or "refresh:"+id for an imported token.
+	TokenFamily(ctx context.Context, id string) (string, error)
+	// RecordTokens atomically appends unless closed, returning false if closed.
+	RecordTokens(ctx context.Context, family string, pair TokenPair) (bool, error)
+	// CloseFamily atomically closes even an empty family before returning all members.
+	CloseFamily(ctx context.Context, family string) ([]TokenPair, error)
 }
 
 // UserRepository validates resource owner credentials for the legacy Password grant.
@@ -79,6 +87,11 @@ type UserRepository interface {
 //
 // PHP equivalent: League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface.
 type DeviceCodeRepository interface {
+	// DecideDeviceCode atomically decides a pending unexpired, unrevoked code once.
+	DecideDeviceCode(ctx context.Context, id, user string, approved bool, now time.Time) (bool, error)
+	// PollDeviceCode updates only pending polling fields and reports an early poll.
+	PollDeviceCode(ctx context.Context, id string, now time.Time, minimum int) (bool, error)
+
 	// Atomically mark the identifier used. Return true if already used or revoked.
 	ConsumeDeviceCode(ctx context.Context, id string) (alreadyConsumed bool, err error)
 	NewDeviceCode(ctx context.Context) (DeviceCode, error)

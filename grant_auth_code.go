@@ -8,17 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
-
-const maxInMemoryAuthCodeReplayEntries = 10_000
-
-type issuedTokenPair struct {
-	accessTokenID  string
-	refreshTokenID string
-	expiresAt      int64
-}
 
 type authCodePayload struct {
 	ClientID            string   `json:"client_id"`
@@ -62,9 +53,6 @@ type AuthCodeGrant struct {
 	requireCodeChallengeForPublicClients bool
 	allowPlainCodeChallenge              bool
 	verifiers                            map[string]CodeChallengeVerifier
-
-	redeemMu  sync.Mutex
-	replayMap map[string]issuedTokenPair
 }
 
 // NewAuthCodeGrant creates an Authorization Code grant.
@@ -76,6 +64,9 @@ func NewAuthCodeGrant(
 	authCodeTTL time.Duration,
 	opts ...AuthCodeGrantOption,
 ) (*AuthCodeGrant, error) {
+	if refreshTokenRepo == nil {
+		return nil, fmt.Errorf("%w: refresh repository required for token tracking", ErrInvalidConfig)
+	}
 	if authCodeRepo == nil {
 		return nil, fmt.Errorf("%w: auth code repository is required", ErrInvalidConfig)
 	}
@@ -91,7 +82,6 @@ func NewAuthCodeGrant(
 		authCodeTTL:                          authCodeTTL,
 		requireCodeChallengeForPublicClients: true,
 		allowPlainCodeChallenge:              false,
-		replayMap:                            make(map[string]issuedTokenPair),
 	}
 	g.rebuildVerifiers()
 	for _, opt := range opts {
@@ -413,7 +403,9 @@ func (g *AuthCodeGrant) RespondToAccessTokenRequest(
 		return nil, ServerFailure("Failed to consume authorization code", err)
 	}
 	if alreadyConsumed {
-		g.revokeReplayedAuthCodeTokens(ctx, payload.AuthCodeID)
+		if err := g.closeFamily(ctx, "code:"+payload.AuthCodeID); err != nil {
+			return nil, err
+		}
 		return nil, InvalidGrant("Authorization code has been revoked")
 	}
 
@@ -421,21 +413,20 @@ func (g *AuthCodeGrant) RespondToAccessTokenRequest(
 	if err != nil {
 		return nil, err
 	}
-	g.emit(NewRequestAccessTokenEvent(EventAccessTokenIssued, r, accessToken))
-	responseType.SetAccessToken(accessToken)
-
 	refreshToken, err := g.issueRefreshToken(ctx, accessToken)
 	if err != nil {
 		return nil, err
 	}
-	refreshID := ""
+	if err := g.trackPair(ctx, "code:"+payload.AuthCodeID, accessToken, refreshToken); err != nil {
+		return nil, err
+	}
+	g.emit(NewRequestAccessTokenEvent(EventAccessTokenIssued, r, accessToken))
+	responseType.SetAccessToken(accessToken)
+
 	if refreshToken != nil {
-		refreshID = refreshToken.Identifier()
 		g.emit(NewRequestRefreshTokenEvent(EventRefreshTokenIssued, r, refreshToken))
 		responseType.SetRefreshToken(refreshToken)
 	}
-
-	g.recordIssuedAuthCodeTokens(ctx, payload.AuthCodeID, accessToken.Identifier(), refreshID, accessToken.Expiry().Unix())
 
 	return responseType, nil
 }
@@ -444,16 +435,18 @@ func (g *AuthCodeGrant) validateAuthCodePayload(r *http.Request, payload *authCo
 	if payload.AuthCodeID == "" {
 		return InvalidRequest("code", "Authorization code malformed", nil)
 	}
-	if g.now().Unix() > payload.ExpireTime {
-		return InvalidGrant("Authorization code has expired")
-	}
 	revoked, err := g.authCodes.IsAuthCodeRevoked(r.Context(), payload.AuthCodeID)
 	if err != nil {
 		return ServerFailure("Failed to check authorization code status", err)
 	}
 	if revoked {
-		g.revokeReplayedAuthCodeTokens(r.Context(), payload.AuthCodeID)
+		if err := g.closeFamily(r.Context(), "code:"+payload.AuthCodeID); err != nil {
+			return err
+		}
 		return InvalidGrant("Authorization code has been revoked")
+	}
+	if g.now().Unix() > payload.ExpireTime {
+		return InvalidGrant("Authorization code has expired")
 	}
 	if payload.ClientID != client.Identifier() {
 		return InvalidRequest("code", "Authorization code was not issued to this client", nil)
@@ -491,49 +484,4 @@ func (g *AuthCodeGrant) validateCodeChallenge(payload *authCodePayload, codeVeri
 		return InvalidGrant("Failed to verify `code_verifier`.")
 	}
 	return nil
-}
-
-func (g *AuthCodeGrant) recordIssuedAuthCodeTokens(ctx context.Context, authCodeID, accessTokenID, refreshTokenID string, expiresAt int64) {
-	if tracker, ok := g.authCodes.(AuthCodeTokenTracker); ok {
-		_ = tracker.RecordAuthCodeTokens(ctx, authCodeID, accessTokenID, refreshTokenID)
-	}
-	g.redeemMu.Lock()
-	defer g.redeemMu.Unlock()
-	if len(g.replayMap) >= maxInMemoryAuthCodeReplayEntries {
-		now := g.now().Unix()
-		for k, v := range g.replayMap {
-			if v.expiresAt < now {
-				delete(g.replayMap, k)
-			}
-		}
-		if len(g.replayMap) >= maxInMemoryAuthCodeReplayEntries {
-			for k := range g.replayMap {
-				delete(g.replayMap, k)
-				break
-			}
-		}
-	}
-	g.replayMap[authCodeID] = issuedTokenPair{
-		accessTokenID:  accessTokenID,
-		refreshTokenID: refreshTokenID,
-		expiresAt:      expiresAt,
-	}
-}
-
-func (g *AuthCodeGrant) revokeReplayedAuthCodeTokens(ctx context.Context, authCodeID string) {
-	if tracker, ok := g.authCodes.(AuthCodeTokenTracker); ok {
-		_ = tracker.RevokeTokensForAuthCode(ctx, authCodeID)
-	}
-	g.redeemMu.Lock()
-	pair, ok := g.replayMap[authCodeID]
-	g.redeemMu.Unlock()
-	if !ok {
-		return
-	}
-	if pair.accessTokenID != "" && g.deps.accessTokens != nil {
-		_ = g.deps.accessTokens.RevokeAccessToken(ctx, pair.accessTokenID)
-	}
-	if pair.refreshTokenID != "" && g.refreshTokens != nil {
-		_ = g.refreshTokens.RevokeRefreshToken(ctx, pair.refreshTokenID)
-	}
 }

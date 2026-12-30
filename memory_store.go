@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"sync"
+	"time"
 )
 
 // MemoryStore is a concurrency-safe in-memory implementation of every OAuth 2.0
@@ -26,7 +27,9 @@ type MemoryStore struct {
 	revokedRefresh map[string]bool
 	authCodes      map[string]AuthCode
 	revokedCodes   map[string]bool
-	codeTokens     map[string][]tokenLink
+	codeTokens     map[string][]TokenPair
+	roots          map[string]string
+	closed         map[string]bool
 	deviceCodes    map[string]DeviceCode
 	revokedDevices map[string]bool
 
@@ -35,11 +38,6 @@ type MemoryStore struct {
 
 	// ScopeFinalizer optionally customizes FinalizeScopes behaviour.
 	ScopeFinalizer func(ctx context.Context, scopes []Scope, grantType string, client Client, userID, authCodeID string) ([]Scope, error)
-}
-
-type tokenLink struct {
-	accessTokenID  string
-	refreshTokenID string
 }
 
 // NewMemoryStore creates an empty MemoryStore.
@@ -56,7 +54,7 @@ func NewMemoryStore() *MemoryStore {
 		revokedRefresh: make(map[string]bool),
 		authCodes:      make(map[string]AuthCode),
 		revokedCodes:   make(map[string]bool),
-		codeTokens:     make(map[string][]tokenLink),
+		codeTokens:     make(map[string][]TokenPair), roots: make(map[string]string), closed: make(map[string]bool),
 		deviceCodes:    make(map[string]DeviceCode),
 		revokedDevices: make(map[string]bool),
 	}
@@ -248,30 +246,36 @@ func (m *MemoryStore) ConsumeAuthCode(_ context.Context, codeID string) (bool, e
 	return false, nil
 }
 
-// RecordAuthCodeTokens implements AuthCodeTokenTracker.
-func (m *MemoryStore) RecordAuthCodeTokens(_ context.Context, authCodeID, accessTokenID, refreshTokenID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.codeTokens[authCodeID] = append(m.codeTokens[authCodeID], tokenLink{
-		accessTokenID:  accessTokenID,
-		refreshTokenID: refreshTokenID,
-	})
-	return nil
+// TokenFamily implements TokenFamilyTracker.
+func (m *MemoryStore) TokenFamily(_ context.Context, id string) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if root := m.roots[id]; root != "" {
+		return root, nil
+	}
+	return "refresh:" + id, nil
 }
 
-// RevokeTokensForAuthCode implements AuthCodeTokenTracker.
-func (m *MemoryStore) RevokeTokensForAuthCode(_ context.Context, authCodeID string) error {
+// RecordTokens implements TokenFamilyTracker.
+func (m *MemoryStore) RecordTokens(_ context.Context, family string, pair TokenPair) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, link := range m.codeTokens[authCodeID] {
-		if link.accessTokenID != "" {
-			m.revokedAccess[link.accessTokenID] = true
-		}
-		if link.refreshTokenID != "" {
-			m.revokedRefresh[link.refreshTokenID] = true
-		}
+	if m.closed[family] {
+		return false, nil
 	}
-	return nil
+	if pair.RefreshID != "" {
+		m.roots[pair.RefreshID] = family
+	}
+	m.codeTokens[family] = append(m.codeTokens[family], pair)
+	return true, nil
+}
+
+// CloseFamily implements TokenFamilyTracker.
+func (m *MemoryStore) CloseFamily(_ context.Context, family string) ([]TokenPair, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed[family] = true
+	return append([]TokenPair(nil), m.codeTokens[family]...), nil
 }
 
 // GetUserByCredentials implements UserRepository with constant-time password comparison.
@@ -340,7 +344,7 @@ var (
 	_ RefreshTokenRepository = (*MemoryStore)(nil)
 	_ AuthCodeRepository     = (*MemoryStore)(nil)
 	_ AuthCodeConsumer       = (*MemoryStore)(nil)
-	_ AuthCodeTokenTracker   = (*MemoryStore)(nil)
+	_ TokenFamilyTracker     = (*MemoryStore)(nil)
 	_ UserRepository         = (*MemoryStore)(nil)
 	_ DeviceCodeRepository   = (*MemoryStore)(nil)
 )
@@ -361,4 +365,35 @@ func (m *MemoryStore) ConsumeRefreshToken(ctx context.Context, id string) (alrea
 	alreadyConsumed = m.revokedRefresh[id]
 	m.revokedRefresh[id] = true
 	return alreadyConsumed, nil
+}
+
+// DecideDeviceCode implements DeviceCodeRepository.
+func (m *MemoryStore) DecideDeviceCode(_ context.Context, id, user string, approved bool, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.deviceCodes[id]
+	if d == nil || user == "" || d.UserIdentifier() != "" || m.revokedDevices[id] || now.Unix() > d.Expiry().Unix() {
+		return false, nil
+	}
+	d.SetUserIdentifier(user)
+	d.SetUserApproved(approved)
+	return true, nil
+}
+
+// PollDeviceCode implements DeviceCodeRepository.
+func (m *MemoryStore) PollDeviceCode(_ context.Context, id string, now time.Time, minimum int) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.deviceCodes[id]
+	if d == nil || d.UserIdentifier() != "" {
+		return false, nil
+	}
+	interval := min(300, max(minimum, d.Interval()))
+	last := d.LastPolledAt()
+	early := last != nil && now.Sub(*last) < time.Duration(interval)*time.Second
+	d.SetLastPolledAt(now)
+	if early {
+		d.SetInterval(min(300, interval+5))
+	}
+	return early, nil
 }

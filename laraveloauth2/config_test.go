@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -36,10 +37,14 @@ func TestLaravelAdapterConfigValidationAndRedaction(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
 	logger.Info("oauth2 config", "cfg", cfg)
-	logged := buf.String()
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := buf.String() + fmt.Sprintf("%v %+v %#v", cfg, cfg, cfg) + string(encoded)
 	for _, secret := range []string{"BEGIN PRIVATE KEY", "super-secret-passphrase", defuseKey, "super-secret-password"} {
 		if strings.Contains(logged, secret) {
-			t.Fatalf("Config.LogValue leaked secret %q in log: %s", secret, logged)
+			t.Fatal("expected redacted config")
 		}
 	}
 

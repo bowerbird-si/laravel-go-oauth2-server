@@ -22,7 +22,7 @@
 
 4. **Security-hardened defaults with explicit parity switches**:
    - PKCE `S256` is required for public clients by default; `plain` is disabled by default and enabled only via `WithAllowPlainCodeChallenge(true)`.
-   - Auth code replay revokes previously issued access and refresh tokens via optional `AuthCodeTokenTracker` plus a bounded in-memory fallback on `AuthCodeGrant`.
+  - Authorization code replay closes the family through the required `TokenFamilyTracker` on the refresh repository and revokes tracked access and refresh tokens, including replacements.
    - Refresh token rotation (`RevokeRefreshTokens = true`) atomically consumes the old refresh token before revoking its access token. Replay also revokes the associated access token.
    - JWT algorithm is pinned (`RS256` by default; `none` and `HS*` always rejected); RSA keys require at least 2048 bits.
    - Token and code lifetimes are bounded with configurable maxima.

@@ -517,3 +517,44 @@ func getClientCredentials(r *http.Request) (clientID, clientSecret string, err e
 	}
 	return id, secret, nil
 }
+
+func (g *baseGrant) revokePair(ctx context.Context, p TokenPair) error {
+	if p.RefreshID != "" {
+		if err := g.refreshTokens.RevokeRefreshToken(ctx, p.RefreshID); err != nil {
+			return ServerFailure("Failed to revoke refresh token", err)
+		}
+	}
+	if err := g.deps.accessTokens.RevokeAccessToken(ctx, p.AccessID); err != nil {
+		return ServerFailure("Failed to revoke access token", err)
+	}
+	return nil
+}
+func (g *baseGrant) closeFamily(ctx context.Context, root string) error {
+	pairs, err := g.refreshTokens.CloseFamily(ctx, root)
+	if err != nil {
+		return ServerFailure("Failed to close token family", err)
+	}
+	for _, p := range pairs {
+		if err := g.revokePair(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (g *baseGrant) trackPair(ctx context.Context, root string, a AccessToken, r RefreshToken) error {
+	p := TokenPair{AccessID: a.Identifier()}
+	if r != nil {
+		p.RefreshID = r.Identifier()
+	}
+	ok, err := g.refreshTokens.RecordTokens(ctx, root, p)
+	if err == nil && ok {
+		return nil
+	}
+	if e := g.revokePair(ctx, p); e != nil {
+		return e
+	}
+	if err != nil {
+		return ServerFailure("Failed to track issued tokens", err)
+	}
+	return InvalidGrant("Token family has been revoked")
+}

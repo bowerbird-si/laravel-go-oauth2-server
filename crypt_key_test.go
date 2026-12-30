@@ -106,7 +106,7 @@ func TestCryptKeyFileAndPermissions(t *testing.T) {
 		}
 		var warned bool
 		var warnedMode fs.FileMode
-		kLoose, err := oauth2.NewCryptKey(loosePath, oauth2.WithPermissionWarningHandler(func(_ string, mode fs.FileMode) {
+		kLoose, err := oauth2.NewCryptKey(loosePath, oauth2.WithStrictKeyPermissions(false), oauth2.WithPermissionWarningHandler(func(_ string, mode fs.FileMode) {
 			warned = true
 			warnedMode = mode
 		}))
@@ -117,7 +117,7 @@ func TestCryptKeyFileAndPermissions(t *testing.T) {
 			t.Fatalf("expected permission warning for 0644, got warned=%v mode=%o", warned, warnedMode)
 		}
 
-		if _, err := oauth2.NewCryptKey(loosePath, oauth2.WithStrictKeyPermissions(true)); !errors.Is(err, oauth2.ErrInvalidKey) {
+		if _, err := oauth2.NewCryptKey(loosePath); !errors.Is(err, oauth2.ErrInvalidKey) {
 			t.Fatalf("expected ErrInvalidKey in strict permission mode, got %v", err)
 		}
 	}

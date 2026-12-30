@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -249,6 +250,30 @@ func (s *AuthorizationServer) EnableGrantType(grant Grant, accessTokenTTL time.D
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var rt time.Duration
+	switch g := grant.(type) {
+	case *AuthCodeGrant:
+		if g.authCodeTTL > s.maxAuthCodeTTL {
+			return fmt.Errorf("%w: auth code TTL", ErrInvalidConfig)
+		}
+		rt = g.refreshTokenTTL
+	case *DeviceCodeGrant:
+		if g.deviceCodeTTL > s.maxDeviceCodeTTL {
+			return fmt.Errorf("%w: device code TTL", ErrInvalidConfig)
+		}
+		rt = g.refreshTokenTTL
+	case *PasswordGrant:
+		rt = g.refreshTokenTTL
+	case *RefreshTokenGrant:
+		rt = g.refreshTokenTTL
+	case *ImplicitGrant:
+		if g.accessTokenTTL > s.maxAccessTokenTTL {
+			return fmt.Errorf("%w: implicit TTL", ErrInvalidConfig)
+		}
+	}
+	if rt > s.maxRefreshTokenTTL {
+		return fmt.Errorf("%w: refresh TTL", ErrInvalidConfig)
+	}
 	grant.setServerDeps(grantDeps{
 		clients:             s.clients,
 		accessTokens:        s.accessTokens,
@@ -325,6 +350,13 @@ func (s *AuthorizationServer) CompleteAuthorizationRequest(ctx context.Context, 
 //
 // PHP equivalent: AuthorizationServer::respondToAccessTokenRequest.
 func (s *AuthorizationServer) RespondToAccessTokenRequest(r *http.Request, w http.ResponseWriter) error {
+	if r != nil {
+		media, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+		media = strings.ToLower(strings.TrimSpace(media))
+		if media == "application/json" || strings.HasSuffix(media, "+json") {
+			return InvalidRequest("body", "", nil)
+		}
+	}
 	s.mu.RLock()
 	type entry struct {
 		grant Grant

@@ -9,7 +9,7 @@ Use `NewAuthCodeGrant` for browser apps, SPAs, and mobile or desktop clients.
 - Public clients must supply a `code_challenge` by default.
 - Only `S256` is accepted by default. Pass `WithAllowPlainCodeChallenge(true)` only if you must accept legacy `plain` challenges.
 - Redirect URIs use exact string matching. Loopback URIs (`http://127.0.0.1[:port]/...` and `http://[::1][:port]/...`) follow RFC 8252 Section 7.3 and allow port variation only.
-- Authorization codes are single-use. Replaying a used code returns `invalid_grant` (`ErrInvalidGrant`) and revokes access and refresh tokens previously issued for that code. Implement `AuthCodeConsumer` and `AuthCodeTokenTracker` on your `AuthCodeRepository` for durable multi-replica protection.
+- Authorization codes are single-use. Replaying a used code returns `invalid_grant` (`ErrInvalidGrant`) and revokes access and refresh tokens previously issued for that code. Implement `AuthCodeConsumer` and `TokenFamilyTracker` on the code and refresh repositories respectively for durable multi-replica protection.
 
 ```go
 grant, err := oauth2.NewAuthCodeGrant(authCodeRepo, refreshTokenRepo, 10*time.Minute)

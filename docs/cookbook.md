@@ -119,3 +119,11 @@ authServer, err := oauth2.NewAuthorizationServer(
 ```
 
 **How it works and pitfalls:** Standard OAuth fields (`token_type`, `expires_in`, `access_token`, `refresh_token`) always take precedence over `ExtraParams`, so custom hooks cannot accidentally corrupt the token response contract. Never log raw tokens, keys, or client secrets in listeners.
+
+## Shared storage
+
+Use the same durable refresh repository for authorization codes and rotation across workers. Keep consumed code IDs and their token history while any descendant can still be used. Replays close the family even after code expiry.
+
+- Serialize `RecordTokens` and `CloseFamily` on the same family. Record the access ID, optional refresh ID and reverse lookup from refresh ID to family in one transaction. Closing marks even an empty family closed and returns all recorded pairs for revocation. Reject late inserts so the issuer can revoke the new pair. Propagate storage errors.
+- Reuse of a revoked, unexpired refresh token emits `refresh_token.reused` with token, user and client IDs. Set `RevokeFamilyOnReuse` on the refresh grant before registration to revoke descendants too. Log only the identifiers.
+- `DecideDeviceCode` must atomically set user and decision only for a pending, unrevoked code through its expiry second. Return whether the write succeeded. `PollDeviceCode` updates only the pending code's poll time and interval atomically and reports an early poll. Never save a stale device snapshot.
