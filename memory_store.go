@@ -390,7 +390,7 @@ func (m *MemoryStore) PollDeviceCode(_ context.Context, id string, now time.Time
 	}
 	interval := min(300, max(minimum, d.Interval()))
 	last := d.LastPolledAt()
-	early := last != nil && now.Sub(*last) < time.Duration(interval)*time.Second
+	early := last != nil && now.Unix()-last.Unix() < int64(interval)
 	d.SetLastPolledAt(now)
 	if early {
 		d.SetInterval(min(300, interval+5))

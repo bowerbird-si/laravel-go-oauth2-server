@@ -299,3 +299,23 @@ func TestRegistrationAndRequestFormat(t *testing.T) {
 		t.Fatal("expected client subject")
 	}
 }
+
+func TestPollWholeSeconds(t *testing.T) {
+	ctx := t.Context()
+	store := oauth2.NewMemoryStore()
+	d, err := store.NewDeviceCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetIdentifier("clock")
+	d.SetExpiry(time.Unix(200, 0))
+	d.SetInterval(5)
+	if err := store.PersistDeviceCode(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, now := range []time.Time{time.Unix(100, 900_000_000), time.Unix(105, 100_000_000)} {
+		if early, err := store.PollDeviceCode(ctx, "clock", now, 5); err != nil || early {
+			t.Fatalf("poll at %v: early=%t err=%v", now, early, err)
+		}
+	}
+}

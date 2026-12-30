@@ -89,7 +89,7 @@ type UserRepository interface {
 type DeviceCodeRepository interface {
 	// DecideDeviceCode atomically decides a pending unexpired, unrevoked code once.
 	DecideDeviceCode(ctx context.Context, id, user string, approved bool, now time.Time) (bool, error)
-	// PollDeviceCode updates only pending polling fields and reports an early poll.
+	// PollDeviceCode updates only pending polling fields and reports an early poll using whole seconds.
 	PollDeviceCode(ctx context.Context, id string, now time.Time, minimum int) (bool, error)
 
 	// Atomically mark the identifier used. Return true if already used or revoked.

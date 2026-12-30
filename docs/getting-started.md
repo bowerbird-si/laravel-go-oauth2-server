@@ -7,8 +7,21 @@ See the [runnable Laravel example](cookbook.md#run-the-laravel-07-example) for a
 ## Prerequisites
 
 - Go 1.27 or newer
-- An RSA (2048-bit minimum) or ECDSA (P-256, P-384, or P-521) signing key pair
-- A 32-byte Defuse encryption key (`GenerateDefuseKey`) or encryption password for authorization codes and refresh tokens
+- For issuing tokens, an RSA (2048-bit minimum) or ECDSA (P-256, P-384, or P-521) signing key pair
+- For issuing tokens, a 32-byte Defuse encryption key (`GenerateDefuseKey`) or encryption password for authorization codes and refresh tokens
+
+## Verify tokens issued by another service
+
+Register the package with the issuer's public PEM or key file path and an access token repository that checks revocation against the issuer's store.
+
+```go
+pkg := laraveloauth2.New(func(cfg *laraveloauth2.Config) {
+    cfg.PublicKey = publicKey
+    cfg.AccessTokens = accessTokens
+})
+```
+
+Pass `pkg` to the Laravel package list and use the resource middleware on protected routes. Leave all grants disabled, including in the environment. This setup needs no private key, encryption key, client repository or scope repository.
 
 ## Installation
 

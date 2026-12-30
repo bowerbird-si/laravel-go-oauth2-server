@@ -120,7 +120,7 @@ Install the module with `go get github.com/bowerbird-si/laravel-go-oauth2-server
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-39 tests · 125 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+41 tests · 125 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
